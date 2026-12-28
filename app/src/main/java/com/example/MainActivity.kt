@@ -101,6 +101,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TeamSyncSheet
 import com.example.ui.theme.CashierTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -150,18 +151,33 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppNavigation(prefs: BackupPreferences) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val firebaseReady = remember(context) {
+        runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+    }
+    var currentUser by remember(firebaseReady) {
+        mutableStateOf(if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null)
+    }
     var skippedAuth by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-            if (auth.currentUser != null) {
-                skippedAuth = false
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            onDispose { }
+        } else {
+            val auth = runCatching { Firebase.auth }.getOrNull()
+            if (auth == null) {
+                onDispose { }
+            } else {
+                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    currentUser = firebaseAuth.currentUser
+                    if (firebaseAuth.currentUser != null) {
+                        skippedAuth = false
+                    }
+                }
+                auth.addAuthStateListener(listener)
+                onDispose { auth.removeAuthStateListener(listener) }
             }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
@@ -174,7 +190,9 @@ private fun AppNavigation(prefs: BackupPreferences) {
             AuthScreen(
                 onAuthSuccess = {
                     skippedAuth = false
-                    currentUser = Firebase.auth.currentUser
+                    currentUser = if (firebaseReady) {
+                        runCatching { Firebase.auth.currentUser }.getOrNull()
+                    } else null
                 },
                 onSkip = { skippedAuth = true }
             )
