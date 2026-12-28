@@ -31,8 +31,12 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun isFirebaseInitialized(context: Context): Boolean =
-    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+private fun isFirebaseInitialized(context: Context): Boolean {
+    val existing = runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+    if (existing) return true
+    runCatching { FirebaseApp.initializeApp(context) }
+    return runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+}
 
 @SuppressLint("DiscouragedApi")
 private fun resolveWebClientId(context: Context): String? {
@@ -103,7 +107,7 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     if (!isFirebaseInitialized(context)) {
-        onAuthError("إعدادات Firebase غير مضافة في هذه النسخة. يمكنك المتابعة بدون حساب.")
+        onAuthError("إعدادات Firebase (google-services.json) غير مضافة في هذه النسخة. أضف GOOGLE_SERVICES_JSON في GitHub Secrets وأعد بناء الـ APK، أو تابع بدون حساب.")
         return
     }
     val activity = context.findActivity() ?: run {
@@ -111,7 +115,7 @@ fun onGoogleSignInClicked(
         return
     }
     val clientId = resolveWebClientId(context) ?: run {
-        onAuthError("إعدادات تسجيل الدخول بحساب قوقل غير متوفرة حالياً.")
+        onAuthError("معرّف تسجيل الدخول (default_web_client_id) غير متوفر. تأكد من تضمين google-services.json الصحيح ثم أعد البناء.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -135,7 +139,13 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول بحساب قوقل.")
+            val raw = e.localizedMessage.orEmpty()
+            val friendly = when {
+                raw.contains("DEVELOPER_ERROR", ignoreCase = true) || raw.contains("10:") || raw.contains("28444") ->
+                    "بصمة توقيع التطبيق (SHA-1) غير متطابقة مع إعدادات Firebase. أضف DEBUG_KEYSTORE_BASE64 في GitHub Secrets وأعد بناء الـ APK."
+                else -> raw.ifBlank { "فشل تسجيل الدخول بحساب قوقل." }
+            }
+            onAuthError(friendly)
         }
     }
 }
