@@ -420,6 +420,41 @@ fun BackupScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("رفع مباشر إلى قوقل درايف (ZIP شامل)", fontWeight = FontWeight.Bold)
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onUploadToGoogleDrive(DatabaseExportFormat.PDF) },
+                        enabled = !isBackingUp,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("upload_drive_pdf_button")
+                    ) {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("رفع PDF لدرايف", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onUploadToGoogleDrive(DatabaseExportFormat.EXCEL) },
+                        enabled = !isBackingUp,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("upload_drive_excel_button")
+                    ) {
+                        Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("رفع Excel لدرايف", maxLines = 1)
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "ملاحظة: رفع النسخة مباشرةً يعمل حتى بدون تسجيل دخول. قد لا يظهر قوقل درايف داخل «ربط مجلد» في بعض هواتف الأندرويد، فاستخدم أزرار «رفع لدرايف» بالأعلى.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(

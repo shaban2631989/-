@@ -37,10 +37,23 @@ jobs:
           
           fi
           if [ ! -f app/google-services.json ] && [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^\xef\xbb\xbf//' | tr -d '\r')"
+            case "$TRIMMED" in
+              \{*) printf '%s' "$TRIMMED" > app/google-services.json ;;
+              *) printf '%s' "$TRIMMED" | base64 -d > app/google-services.json 2>/dev/null || printf '%s' "$TRIMMED" > app/google-services.json ;;
+            esac
+          fi
+          if [ -f app/google-services.json ]; then
+            if python3 -m json.tool app/google-services.json >/dev/null 2>&1; then
+              echo "✅ app/google-services.json is present and valid JSON." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::app/google-services.json is invalid JSON. Check the GOOGLE_SERVICES_JSON secret value."
+              rm -f app/google-services.json
+            fi
           fi
           if [ ! -f app/google-services.json ]; then
             echo "::warning::app/google-services.json is missing. Add secret GOOGLE_SERVICES_JSON in repository Settings > Secrets and variables > Actions to enable Firebase and Google Sign-In."
+            echo "⚠️ **Firebase/Google Sign-In disabled:** Add repository secret \`GOOGLE_SERVICES_JSON\` (contents of \`app/google-services.json\`) in **Settings → Secrets and variables → Actions**, then re-run this workflow." >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true

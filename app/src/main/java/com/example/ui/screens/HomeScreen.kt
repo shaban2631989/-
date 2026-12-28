@@ -100,6 +100,7 @@ import com.example.data.computeOverdueReminders
 import com.example.data.formatDateTime
 import com.example.data.formatMoney
 import com.example.data.formatNumber
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -168,6 +169,7 @@ fun HomeScreen(
     onOpenReports: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAiAssistant: () -> Unit = {},
     onOpenTeamSync: () -> Unit = {},
     onOpenLocalBackups: () -> Unit = {},
     onToggleTheme: () -> Unit,
@@ -429,6 +431,16 @@ fun HomeScreen(
                     }
                 }
                 IconButton(
+                    onClick = onOpenAiAssistant,
+                    modifier = Modifier.testTag("home_header_ai")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "المساعد الذكي Gemini",
+                        tint = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+                IconButton(
                     onClick = { editHomeMode = !editHomeMode },
                     modifier = Modifier.testTag("home_toggle_edit_mode")
                 ) {
@@ -638,6 +650,76 @@ fun HomeScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Smart Assistant (Gemini) banner card matching the reference layout
+        item {
+            Surface(
+                onClick = onOpenAiAssistant,
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_ai_assistant_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "المساعد الذكي",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "المساعد الذكي",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "تحليل فوري للمبيعات والأرباح والمخزون والديون",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = onOpenAiAssistant,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("home_ai_ask_now_button")
+                    ) {
+                        Text(
+                            text = "اسأل الآن",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
                     }
                 }
             }

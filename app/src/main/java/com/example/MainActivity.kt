@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PointOfSale
@@ -86,10 +87,13 @@ import com.example.ui.AppBannerEvent
 import com.example.ui.BackupFileFormat
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.data.AppThemeMode
+import com.example.ai.configureAppCheck
+import com.example.ui.AiAssistantViewModel
 import com.example.ui.CashierViewModel
 import com.example.ui.components.BulkPriceEditorSheet
 import com.example.ui.components.FloatingQuickToolsOverlay
 import com.example.ui.components.InvoiceReceiptSheet
+import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.CustomersScreen
@@ -124,12 +128,15 @@ private enum class CashierTab(
 private enum class SecondaryScreen(val title: String) {
     NONE(""),
     INVENTORY("إدارة المخزون والأصناف"),
-    BACKUP("النسخ الاحتياطي التلقائي")
+    BACKUP("النسخ الاحتياطي التلقائي"),
+    AI_ASSISTANT("المساعد الذكي (Gemini)")
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must run before setContent, ViewModels, or any Firebase call so debug token is captured.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
@@ -502,6 +509,18 @@ private fun AuthenticatedCashierApp(
                                         }
                                     )
 
+                                    SecondaryScreen.AI_ASSISTANT -> {
+                                        val aiViewModel: AiAssistantViewModel = viewModel()
+                                        AiAssistantScreen(
+                                            store = store,
+                                            products = products,
+                                            customers = customers,
+                                            invoices = invoices,
+                                            expenses = expenses,
+                                            aiViewModel = aiViewModel
+                                        )
+                                    }
+
                                     SecondaryScreen.NONE -> Unit
                                 }
                             }
@@ -525,6 +544,7 @@ private fun AuthenticatedCashierApp(
                                 onOpenReports = { currentTab = CashierTab.REPORTS },
                                 onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
                                 onOpenSettings = { currentTab = CashierTab.SETTINGS },
+                                onOpenAiAssistant = { secondaryScreen = SecondaryScreen.AI_ASSISTANT },
                                 onOpenTeamSync = { showTeamSyncSheet = true },
                                 onOpenLocalBackups = { showLocalBackupsSheet = true },
                                 onToggleTheme = viewModel::toggleThemeMode,
@@ -635,6 +655,7 @@ private fun AuthenticatedCashierApp(
                                 onAddStarterProducts = viewModel::addStarterProducts,
                                 onOpenInventory = { secondaryScreen = SecondaryScreen.INVENTORY },
                                 onOpenBackup = { secondaryScreen = SecondaryScreen.BACKUP },
+                                onOpenAiAssistant = { secondaryScreen = SecondaryScreen.AI_ASSISTANT },
                                 onOpenTeamSync = { showTeamSyncSheet = true },
                                 onOpenLocalBackups = { showLocalBackupsSheet = true },
                                 onExportPdfToUri = viewModel::exportManualPdfToUri,

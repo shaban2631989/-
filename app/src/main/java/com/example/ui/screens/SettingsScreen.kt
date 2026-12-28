@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
@@ -117,6 +118,7 @@ fun SettingsScreen(
     onAddStarterProducts: () -> Unit,
     onOpenInventory: () -> Unit,
     onOpenBackup: () -> Unit,
+    onOpenAiAssistant: () -> Unit = {},
     onOpenTeamSync: () -> Unit = {},
     onOpenLocalBackups: () -> Unit = {},
     onExportPdfToUri: (Uri) -> Unit,
@@ -186,6 +188,33 @@ fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Designer credit banner at the top
+        item {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_designer_credit_banner")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "تصميم ابو طارق الهنداوي",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         // Header
         item {
             Row(
@@ -706,6 +735,15 @@ fun SettingsScreen(
                 icon = Icons.Rounded.Backup,
                 iconTint = TelegramBlue
             ) {
+                SettingsActionRow(
+                    title = "المساعد الذكي (Gemini)",
+                    subtitle = "تحليل المبيعات والأرباح والديون والمخزون مباشرة عبر Firebase AI",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = MaterialTheme.colorScheme.tertiary,
+                    onClick = onOpenAiAssistant,
+                    testTag = "settings_open_ai_row"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SettingsActionRow(
                     title = "المزامنة بين أكثر من هاتف وفريق العمل",
                     subtitle = when {

@@ -631,11 +631,15 @@ class BackupManager(private val context: Context) {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                clipData = android.content.ClipData.newRawUri(file.name, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, title).apply {
+            val chooser = Intent.createChooser(intent, title).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
             true
         } catch (_: Exception) {
             false
@@ -651,22 +655,39 @@ class BackupManager(private val context: Context) {
                 file
             )
             val mime = mimeTypeForFile(file)
+            val drivePkg = "com.google.android.apps.docs"
             val driveIntent = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, file.name)
+                clipData = android.content.ClipData.newRawUri(file.name, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val pm = context.packageManager
-                if (pm.getLaunchIntentForPackage("com.google.android.apps.docs") != null) {
-                    setPackage("com.google.android.apps.docs")
-                }
+                setPackage(drivePkg)
             }
-            if (driveIntent.`package` != null) {
+            val pm = context.packageManager
+            val handlers = pm.queryIntentActivities(driveIntent, 0)
+            if (handlers.isNotEmpty()) {
+                runCatching {
+                    context.grantUriPermission(drivePkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
                 context.startActivity(driveIntent)
                 true
             } else {
-                launchGenericFileShare(file, mime, title)
+                // Retry with generic octet-stream for Drive Save dialog compatibility
+                val genericDriveIntent = Intent(driveIntent).apply {
+                    type = "*/*"
+                }
+                val genericHandlers = pm.queryIntentActivities(genericDriveIntent, 0)
+                if (genericHandlers.isNotEmpty()) {
+                    runCatching {
+                        context.grantUriPermission(drivePkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(genericDriveIntent)
+                    true
+                } else {
+                    launchGenericFileShare(file, mime, title)
+                }
             }
         } catch (_: Exception) {
             launchGenericFileShare(file, mimeTypeForFile(file), title)
