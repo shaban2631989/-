@@ -17,6 +17,8 @@ import com.example.data.CashierRepository
 import com.example.data.Customer
 import com.example.data.CustomerOverdueInfo
 import com.example.data.CustomerPayment
+import com.example.data.DatabaseExportFormat
+import com.example.data.DatabaseFormatManager
 import com.example.data.ExcelExportManager
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
@@ -85,7 +87,8 @@ class CashierViewModel(
     private val workspaceOwnerUid: String,
     private val authDisplayName: String,
     private val authUserEmail: String,
-    val isLocalMode: Boolean = repository == null
+    val isLocalMode: Boolean = repository == null,
+    private val databaseFormatManager: DatabaseFormatManager? = null
 ) : ViewModel() {
 
     private val effectiveWorkspaceUid: String =
@@ -1098,20 +1101,210 @@ class CashierViewModel(
         }
     }
 
+    fun exportDatabaseZipToUri(uri: Uri) {
+        val dbMgr = databaseFormatManager ?: return
+        viewModelScope.launch {
+            _isBackingUp.value = true
+            val res = runCatching {
+                val zipFile = dbMgr.generateFullZipArchive(
+                    store = currentStore(),
+                    products = currentProducts(),
+                    customers = currentCustomers(),
+                    invoices = currentInvoices(),
+                    expenses = currentExpenses(),
+                    payments = currentPayments(),
+                    triggerEvent = "نسخة احتياطية شاملة ZIP"
+                )
+                backupManager.saveFileToDocumentUri(uri, zipFile).getOrThrow()
+            }
+            _isBackingUp.value = false
+            res.onSuccess {
+                backupSettingsStore.markLastBackup(BackupChannel.LOCAL, System.currentTimeMillis())
+                logBackup(BackupChannel.LOCAL, BackupStatus.SUCCESS, "تصدير ZIP شامل", "تم تصدير أرشيف ZIP يضم DB + JSON + Excel + PDF + CSV + SQL")
+                emitMsg("تم حفظ أرشيف النسخة الاحتياطية الشاملة (.zip) بنجاح.")
+            }.onFailure { err ->
+                logBackup(BackupChannel.LOCAL, BackupStatus.FAILED, "تصدير ZIP شامل", "فشل تصدير ZIP", err.message.orEmpty())
+                emitMsg("فشل تصدير ZIP: ${err.message}", true)
+            }
+        }
+    }
+
+    fun exportDatabaseSqliteToUri(uri: Uri) {
+        val dbMgr = databaseFormatManager ?: return
+        viewModelScope.launch {
+            _isBackingUp.value = true
+            val res = runCatching {
+                val dbFile = dbMgr.generateSqliteDbFile(
+                    store = currentStore(),
+                    products = currentProducts(),
+                    customers = currentCustomers(),
+                    invoices = currentInvoices(),
+                    expenses = currentExpenses(),
+                    payments = currentPayments()
+                )
+                backupManager.saveFileToDocumentUri(uri, dbFile).getOrThrow()
+            }
+            _isBackingUp.value = false
+            res.onSuccess {
+                backupSettingsStore.markLastBackup(BackupChannel.LOCAL, System.currentTimeMillis())
+                logBackup(BackupChannel.LOCAL, BackupStatus.SUCCESS, "تصدير SQLite (.db)", "تم تصدير قاعدة بيانات SQLite بنجاح")
+                emitMsg("تم حفظ قاعدة البيانات (.db) بنجاح.")
+            }.onFailure { err ->
+                logBackup(BackupChannel.LOCAL, BackupStatus.FAILED, "تصدير SQLite (.db)", "فشل تصدير DB", err.message.orEmpty())
+                emitMsg("فشل تصدير DB: ${err.message}", true)
+            }
+        }
+    }
+
+    fun exportDatabaseCsvToUri(uri: Uri) {
+        val dbMgr = databaseFormatManager ?: return
+        viewModelScope.launch {
+            _isBackingUp.value = true
+            val res = runCatching {
+                val csvFile = dbMgr.generateCsvFile(
+                    store = currentStore(),
+                    products = currentProducts(),
+                    customers = currentCustomers(),
+                    invoices = currentInvoices(),
+                    expenses = currentExpenses(),
+                    payments = currentPayments()
+                )
+                backupManager.saveFileToDocumentUri(uri, csvFile).getOrThrow()
+            }
+            _isBackingUp.value = false
+            res.onSuccess {
+                backupSettingsStore.markLastBackup(BackupChannel.LOCAL, System.currentTimeMillis())
+                logBackup(BackupChannel.LOCAL, BackupStatus.SUCCESS, "تصدير CSV", "تم تصدير ملف CSV متوافق مع Excel بنجاح")
+                emitMsg("تم حفظ ملف CSV بنجاح.")
+            }.onFailure { err ->
+                logBackup(BackupChannel.LOCAL, BackupStatus.FAILED, "تصدير CSV", "فشل تصدير CSV", err.message.orEmpty())
+                emitMsg("فشل تصدير CSV: ${err.message}", true)
+            }
+        }
+    }
+
+    fun exportDatabaseSqlToUri(uri: Uri) {
+        val dbMgr = databaseFormatManager ?: return
+        viewModelScope.launch {
+            _isBackingUp.value = true
+            val res = runCatching {
+                val sqlFile = dbMgr.generateSqlFile(
+                    store = currentStore(),
+                    products = currentProducts(),
+                    customers = currentCustomers(),
+                    invoices = currentInvoices(),
+                    expenses = currentExpenses(),
+                    payments = currentPayments()
+                )
+                backupManager.saveFileToDocumentUri(uri, sqlFile).getOrThrow()
+            }
+            _isBackingUp.value = false
+            res.onSuccess {
+                backupSettingsStore.markLastBackup(BackupChannel.LOCAL, System.currentTimeMillis())
+                logBackup(BackupChannel.LOCAL, BackupStatus.SUCCESS, "تصدير SQL", "تم تصدير سكريبت قاعدة البيانات SQL بنجاح")
+                emitMsg("تم حفظ ملف SQL بنجاح.")
+            }.onFailure { err ->
+                logBackup(BackupChannel.LOCAL, BackupStatus.FAILED, "تصدير SQL", "فشل تصدير SQL", err.message.orEmpty())
+                emitMsg("فشل تصدير SQL: ${err.message}", true)
+            }
+        }
+    }
+
+    fun shareDatabaseExport(format: DatabaseExportFormat) {
+        val dbMgr = databaseFormatManager ?: return
+        viewModelScope.launch {
+            _isBackingUp.value = true
+            val stamp = formatFileStamp()
+            val fileRes = runCatching {
+                when (format) {
+                    DatabaseExportFormat.ZIP -> dbMgr.generateFullZipArchive(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments(),
+                        "مشاركة أرشيف ZIP شامل"
+                    )
+                    DatabaseExportFormat.DB -> dbMgr.generateSqliteDbFile(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments()
+                    )
+                    DatabaseExportFormat.EXCEL -> excelExportManager.generateFullBackupExcel(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments(),
+                        "مشاركة Excel"
+                    )
+                    DatabaseExportFormat.PDF -> pdfExportManager.generateFullBackupPdf(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments(),
+                        "مشاركة PDF"
+                    )
+                    DatabaseExportFormat.JSON -> backupManager.writeLocalBackupFile(
+                        "cashier_backup_$stamp.json",
+                        buildCurrentJson("مشاركة JSON")
+                    )
+                    DatabaseExportFormat.CSV -> dbMgr.generateCsvFile(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments()
+                    )
+                    DatabaseExportFormat.SQL -> dbMgr.generateSqlFile(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments()
+                    )
+                }
+            }
+            _isBackingUp.value = false
+            fileRes.onSuccess { file ->
+                val ok = backupManager.launchGenericFileShare(
+                    file,
+                    backupManager.mimeTypeForFile(file),
+                    "مشاركة نسخة ${format.labelAr}"
+                )
+                if (ok) {
+                    logBackup(BackupChannel.LOCAL, BackupStatus.TRIGGERED, "مشاركة ${format.labelAr}", "تم فتح قائمة مشاركة ${file.name}")
+                } else {
+                    emitMsg("تعذر فتح قائمة المشاركة للملف.", true)
+                }
+            }.onFailure { err ->
+                emitMsg("فشل تجهيز ملف ${format.labelAr}: ${err.message}", true)
+            }
+        }
+    }
+
     fun restoreFromUri(uri: Uri) {
         viewModelScope.launch {
             _isBusy.value = true
-            val readRes = backupManager.readTextFromUri(uri)
-            readRes.onSuccess { content ->
-                val restoreRes = repository?.restoreFromBackupJson(content, effectiveWorkspaceUid)
-                    ?: checkNotNull(localStore).restoreFromBackupJson(content)
-                restoreRes.onSuccess { count ->
-                    emitMsg("تمت استعادة $count سجل من النسخة الاحتياطية بنجاح.")
+            val dbMgr = databaseFormatManager
+            if (dbMgr != null) {
+                val extractRes = dbMgr.extractBackupFromUri(uri)
+                extractRes.onSuccess { payload ->
+                    val restoreRes = repository?.restoreFromBackupJson(payload.jsonContent, effectiveWorkspaceUid)
+                        ?: checkNotNull(localStore).restoreFromBackupJson(payload.jsonContent)
+                    restoreRes.onSuccess { count ->
+                        logBackup(
+                            BackupChannel.LOCAL,
+                            BackupStatus.SUCCESS,
+                            "استيراد ${payload.formatLabel}",
+                            "تم استيراد $count سجل (${payload.summary})"
+                        )
+                        emitMsg("تم استيراد $count سجل من ${payload.formatLabel} بنجاح (${payload.summary}).")
+                    }.onFailure { err ->
+                        logBackup(BackupChannel.LOCAL, BackupStatus.FAILED, "استيراد ${payload.formatLabel}", "فشل الاستيراد", err.message.orEmpty())
+                        emitMsg("فشل الاستعادة: ${friendlyError(err)}", true)
+                    }
                 }.onFailure { err ->
-                    emitMsg("فشل الاستعادة: ${friendlyError(err)}", true)
+                    emitMsg("تعذر استيراد الملف: ${err.message}", true)
                 }
-            }.onFailure { err ->
-                emitMsg("تعذر قراءة الملف: ${err.message}", true)
+            } else {
+                val readRes = backupManager.readTextFromUri(uri)
+                readRes.onSuccess { content ->
+                    val restoreRes = repository?.restoreFromBackupJson(content, effectiveWorkspaceUid)
+                        ?: checkNotNull(localStore).restoreFromBackupJson(content)
+                    restoreRes.onSuccess { count ->
+                        emitMsg("تمت استعادة $count سجل من النسخة الاحتياطية بنجاح.")
+                    }.onFailure { err ->
+                        emitMsg("فشل الاستعادة: ${friendlyError(err)}", true)
+                    }
+                }.onFailure { err ->
+                    emitMsg("تعذر قراءة الملف: ${err.message}", true)
+                }
             }
             _isBusy.value = false
         }

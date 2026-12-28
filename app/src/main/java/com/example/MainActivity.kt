@@ -74,6 +74,7 @@ import com.example.data.BackupManager
 import com.example.data.BackupPreferences
 import com.example.data.BackupSettingsStore
 import com.example.data.CashierRepository
+import com.example.data.DatabaseFormatManager
 import com.example.data.ExcelExportManager
 import com.example.data.Invoice
 import com.example.data.LocalCashierStore
@@ -243,19 +244,29 @@ private fun AuthenticatedCashierApp(
                 val localStore = if (isLocalMode) {
                     LocalCashierStore(app.applicationContext)
                 } else null
+                val backupMgr = BackupManager(app.applicationContext)
+                val pdfMgr = PdfExportManager(app.applicationContext)
+                val excelMgr = ExcelExportManager(app.applicationContext)
+                val dbFormatMgr = DatabaseFormatManager(
+                    context = app.applicationContext,
+                    backupManager = backupMgr,
+                    excelExportManager = excelMgr,
+                    pdfExportManager = pdfMgr
+                )
                 CashierViewModel(
                     repository = repo,
                     localStore = localStore,
                     backupSettingsStore = BackupSettingsStore(app.applicationContext),
-                    backupManager = BackupManager(app.applicationContext),
-                    pdfExportManager = PdfExportManager(app.applicationContext),
-                    excelExportManager = ExcelExportManager(app.applicationContext),
+                    backupManager = backupMgr,
+                    pdfExportManager = pdfMgr,
+                    excelExportManager = excelMgr,
                     networkSyncMonitor = NetworkSyncMonitor(app.applicationContext),
                     authUserId = currentUserId,
                     workspaceOwnerUid = workspaceOwnerUid,
                     authDisplayName = authDisplayName,
                     authUserEmail = userEmail,
-                    isLocalMode = isLocalMode
+                    isLocalMode = isLocalMode,
+                    databaseFormatManager = dbFormatMgr
                 )
             }
         }
@@ -470,6 +481,11 @@ private fun AuthenticatedCashierApp(
                                         onExportManualPdfToUri = viewModel::exportManualPdfToUri,
                                         onExportManualExcelToUri = viewModel::exportManualExcelToUri,
                                         onExportManualToUri = viewModel::exportManualBackupToUri,
+                                        onExportZipToUri = viewModel::exportDatabaseZipToUri,
+                                        onExportDbToUri = viewModel::exportDatabaseSqliteToUri,
+                                        onExportCsvToUri = viewModel::exportDatabaseCsvToUri,
+                                        onExportSqlToUri = viewModel::exportDatabaseSqlToUri,
+                                        onShareDatabaseFormat = viewModel::shareDatabaseExport,
                                         onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
                                         onRestoreFromUri = viewModel::restoreFromUri,
                                         onRunFullBackupNow = viewModel::runFullBackupNow,

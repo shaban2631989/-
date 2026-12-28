@@ -924,6 +924,121 @@ class LocalCashierStore(private val context: Context) {
                 }
                 _customers.value = list.sortedByDescending { it.debtBalance }
             }
+            root.optJSONArray("invoices")?.let { arr ->
+                val list = _invoices.value.toMutableList()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("id").ifBlank { newId() }
+                    val itemsList = mutableListOf<InvoiceLineItem>()
+                    o.optJSONArray("items")?.let { itemsArr ->
+                        for (j in 0 until itemsArr.length()) {
+                            val itObj = itemsArr.getJSONObject(j)
+                            itemsList.add(
+                                InvoiceLineItem(
+                                    productId = itObj.optString("productId"),
+                                    productName = itObj.optString("productName", "صنف").take(80),
+                                    birdCount = itObj.optLong("birdCount", 0L).coerceAtLeast(0L),
+                                    crateCount = itObj.optLong("crateCount", 0L).coerceAtLeast(0L),
+                                    tarePerCrateKg = roundWeight(itObj.optDouble("tarePerCrateKg", 0.0).coerceAtLeast(0.0)),
+                                    grossWeightKg = roundWeight(itObj.optDouble("grossWeightKg", 0.0).coerceAtLeast(0.0)),
+                                    tareWeightKg = roundWeight(itObj.optDouble("tareWeightKg", 0.0).coerceAtLeast(0.0)),
+                                    netWeightKg = roundWeight(itObj.optDouble("netWeightKg", 0.0).coerceAtLeast(0.0)),
+                                    pricePerKg = roundMoney(itObj.optDouble("pricePerKg", 0.0).coerceAtLeast(0.0)),
+                                    costPerKg = roundMoney(itObj.optDouble("costPerKg", 0.0).coerceAtLeast(0.0)),
+                                    lineTotal = roundMoney(itObj.optDouble("lineTotal", 0.0).coerceAtLeast(0.0))
+                                )
+                            )
+                        }
+                    }
+                    val tsMs = o.optLong("createdAtMs", 0L)
+                    val ts = if (tsMs > 0L) com.google.firebase.Timestamp(java.util.Date(tsMs)) else now
+                    val inv = Invoice(
+                        id = id,
+                        invoiceNumber = o.optString("invoiceNumber").ifBlank { "IMP-${i + 1}" }.take(40),
+                        invoiceKind = InvoiceKind.fromRaw(o.optString("invoiceKind")).name,
+                        saleType = SaleType.fromRaw(o.optString("saleType")).name,
+                        customerId = o.optString("customerId").take(128),
+                        customerName = o.optString("customerName", "عميل نقدي").ifBlank { "عميل نقدي" }.take(80),
+                        paymentMethod = PaymentMethod.fromRaw(o.optString("paymentMethod")).name,
+                        status = InvoiceStatus.fromRaw(o.optString("status")).name,
+                        items = itemsList,
+                        totalBirds = o.optLong("totalBirds", 0L).coerceAtLeast(0L),
+                        totalGrossKg = roundWeight(o.optDouble("totalGrossKg", 0.0).coerceAtLeast(0.0)),
+                        totalTareKg = roundWeight(o.optDouble("totalTareKg", 0.0).coerceAtLeast(0.0)),
+                        totalNetKg = roundWeight(o.optDouble("totalNetKg", 0.0).coerceAtLeast(0.0)),
+                        subtotal = roundMoney(o.optDouble("subtotal", 0.0).coerceAtLeast(0.0)),
+                        discount = roundMoney(o.optDouble("discount", 0.0).coerceAtLeast(0.0)),
+                        totalAmount = roundMoney(o.optDouble("totalAmount", 0.0).coerceAtLeast(0.0)),
+                        paidAmount = roundMoney(o.optDouble("paidAmount", 0.0).coerceAtLeast(0.0)),
+                        remainingAmount = roundMoney(o.optDouble("remainingAmount", 0.0).coerceAtLeast(0.0)),
+                        previousDebt = roundMoney(o.optDouble("previousDebt", 0.0)),
+                        oldDebtPaid = roundMoney(o.optDouble("oldDebtPaid", 0.0).coerceAtLeast(0.0)),
+                        estimatedCost = roundMoney(o.optDouble("estimatedCost", 0.0).coerceAtLeast(0.0)),
+                        sellerUid = o.optString("sellerUid").take(128),
+                        sellerName = o.optString("sellerName").take(80),
+                        notes = o.optString("notes").take(300),
+                        createdAt = ts,
+                        updatedAt = now
+                    )
+                    val idx = list.indexOfFirst { it.id == id }
+                    if (idx >= 0) list[idx] = inv else list.add(inv)
+                    count++
+                }
+                _invoices.value = list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            root.optJSONArray("expenses")?.let { arr ->
+                val list = _expenses.value.toMutableList()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("id").ifBlank { newId() }
+                    val tsMs = o.optLong("createdAtMs", 0L)
+                    val ts = if (tsMs > 0L) com.google.firebase.Timestamp(java.util.Date(tsMs)) else now
+                    val exp = Expense(
+                        id = id,
+                        title = o.optString("title", "مصروف").ifBlank { "مصروف" }.take(100),
+                        category = ExpenseCategory.fromRaw(o.optString("category")).name,
+                        amount = roundMoney(o.optDouble("amount", 0.0).coerceAtLeast(0.0)),
+                        mortalityBirds = o.optLong("mortalityBirds", 0L).coerceAtLeast(0L),
+                        mortalityKg = roundWeight(o.optDouble("mortalityKg", 0.0).coerceAtLeast(0.0)),
+                        sellerUid = o.optString("sellerUid").take(128),
+                        sellerName = o.optString("sellerName").take(80),
+                        notes = o.optString("notes").take(300),
+                        createdAt = ts,
+                        updatedAt = now
+                    )
+                    val idx = list.indexOfFirst { it.id == id }
+                    if (idx >= 0) list[idx] = exp else list.add(exp)
+                    count++
+                }
+                _expenses.value = list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            root.optJSONArray("payments")?.let { arr ->
+                val list = _payments.value.toMutableList()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val amount = roundMoney(o.optDouble("amount", 0.0).coerceAtLeast(0.0))
+                    if (amount <= 0.0) continue
+                    val id = o.optString("id").ifBlank { newId() }
+                    val tsMs = o.optLong("createdAtMs", 0L)
+                    val ts = if (tsMs > 0L) com.google.firebase.Timestamp(java.util.Date(tsMs)) else now
+                    val pay = CustomerPayment(
+                        id = id,
+                        customerId = o.optString("customerId").take(128),
+                        customerName = o.optString("customerName", "عميل").ifBlank { "عميل" }.take(80),
+                        amount = amount,
+                        paymentMethod = if (o.optString("paymentMethod") == PaymentMethod.TRANSFER.name) PaymentMethod.TRANSFER.name else PaymentMethod.CASH.name,
+                        paymentKind = PaymentKind.fromRaw(o.optString("paymentKind")).name,
+                        sellerUid = o.optString("sellerUid").take(128),
+                        sellerName = o.optString("sellerName").take(80),
+                        notes = o.optString("notes").take(200),
+                        createdAt = ts
+                    )
+                    val idx = list.indexOfFirst { it.id == id }
+                    if (idx >= 0) list[idx] = pay else list.add(pay)
+                    count++
+                }
+                _payments.value = list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
             persist()
             count
         }

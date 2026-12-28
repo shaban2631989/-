@@ -195,6 +195,10 @@ class BackupManager(private val context: Context) {
         "pdf" -> "application/pdf"
         "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         "json" -> "application/json"
+        "zip" -> "application/zip"
+        "db", "sqlite" -> "application/octet-stream"
+        "csv" -> "text/csv"
+        "sql" -> "application/sql"
         "txt" -> "text/plain"
         else -> "application/octet-stream"
     }

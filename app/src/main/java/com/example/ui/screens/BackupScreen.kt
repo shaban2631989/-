@@ -79,6 +79,7 @@ import com.example.data.BackupChannel
 import com.example.data.BackupLog
 import com.example.data.BackupPreferences
 import com.example.data.BackupStatus
+import com.example.data.DatabaseExportFormat
 import com.example.data.StoreSettings
 import com.example.data.SyncStatusUi
 import com.example.data.UiState
@@ -86,6 +87,7 @@ import com.example.data.formatDateTime
 import com.example.data.formatFileStamp
 import com.example.data.formatTimeShort
 import com.example.ui.BackupFileFormat
+import com.example.ui.components.DatabaseImportExportCard
 import com.example.ui.components.StatusChip
 import com.example.ui.theme.DriveAmber
 import com.example.ui.theme.TelegramBlue
@@ -107,6 +109,11 @@ fun BackupScreen(
     onExportManualPdfToUri: (Uri) -> Unit,
     onExportManualExcelToUri: (Uri) -> Unit,
     onExportManualToUri: (Uri) -> Unit,
+    onExportZipToUri: (Uri) -> Unit = {},
+    onExportDbToUri: (Uri) -> Unit = {},
+    onExportCsvToUri: (Uri) -> Unit = {},
+    onExportSqlToUri: (Uri) -> Unit = {},
+    onShareDatabaseFormat: (DatabaseExportFormat) -> Unit = {},
     onPrintFullBackupPdf: () -> Unit,
     onRestoreFromUri: (Uri) -> Unit,
     onRunFullBackupNow: () -> Unit,
@@ -151,6 +158,30 @@ fun BackupScreen(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) onExportManualToUri(uri)
+    }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) onExportZipToUri(uri)
+    }
+
+    val exportDbLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) onExportDbToUri(uri)
+    }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) onExportCsvToUri(uri)
+    }
+
+    val exportSqlLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/sql")
+    ) { uri ->
+        if (uri != null) onExportSqlToUri(uri)
     }
 
     val restoreJsonLauncher = rememberLauncherForActivityResult(
@@ -211,6 +242,23 @@ fun BackupScreen(
                     }
                 }
             }
+        }
+
+        // 0. Universal Database Import & Export Hub (ZIP, DB, Excel, PDF, JSON, CSV, SQL)
+        item {
+            DatabaseImportExportCard(
+                isBackingUp = isBackingUp,
+                onImportAnyFormat = { restoreJsonLauncher.launch(arrayOf("*/*")) },
+                onExportZip = { exportZipLauncher.launch("cashier_full_backup_${formatFileStamp()}.zip") },
+                onExportDb = { exportDbLauncher.launch("cashier_backup_${formatFileStamp()}.db") },
+                onExportExcel = { exportExcelLauncher.launch("cashier_backup_${formatFileStamp()}.xlsx") },
+                onExportPdf = { exportPdfLauncher.launch("cashier_backup_${formatFileStamp()}.pdf") },
+                onPrintPdf = onPrintFullBackupPdf,
+                onExportJson = { exportJsonLauncher.launch("cashier_restore_${formatFileStamp()}.json") },
+                onExportCsv = { exportCsvLauncher.launch("cashier_backup_${formatFileStamp()}.csv") },
+                onExportSql = { exportSqlLauncher.launch("cashier_backup_${formatFileStamp()}.sql") },
+                onShareFormat = onShareDatabaseFormat
+            )
         }
 
         // 0A. Auto Local Backup Card (zero permissions, private app storage + optional SAF folder)
