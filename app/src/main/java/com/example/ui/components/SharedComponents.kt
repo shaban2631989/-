@@ -32,11 +32,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,12 +80,16 @@ import com.example.data.PoultryCategory
 import com.example.data.PoultryProduct
 import com.example.data.SaleType
 import com.example.data.StoreSettings
+import com.example.data.findExactNameDuplicate
+import com.example.data.findSimilarCustomers
 import com.example.data.formatBalanceStatus
 import com.example.data.formatDateTime
 import com.example.data.formatMoney
 import com.example.data.formatNumber
 import com.example.data.formatWeight
+import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWholesale
+import com.example.ui.theme.OnAmberContainer
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.WhatsAppGreen
 
@@ -919,6 +925,8 @@ fun CustomerEditorSheet(
     existing: Customer?,
     currency: String,
     initialType: CustomerType = CustomerType.WHOLESALE,
+    existingCustomers: List<Customer> = emptyList(),
+    onSelectExisting: ((Customer) -> Unit)? = null,
     onSave: (Customer) -> Unit,
     onDelete: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -937,6 +945,16 @@ fun CustomerEditorSheet(
     }
     var notes by remember(existing) { mutableStateOf(existing?.notes.orEmpty()) }
     var contactNotice by remember { mutableStateOf<String?>(null) }
+
+    val exactDuplicate = remember(name, existingCustomers, existing?.id) {
+        if (existingCustomers.isEmpty()) null
+        else findExactNameDuplicate(name, existingCustomers, excludeId = existing?.id.orEmpty())
+    }
+    val similarMatches = remember(name, phone, existingCustomers, existing?.id, exactDuplicate?.id) {
+        if (existingCustomers.isEmpty()) emptyList()
+        else findSimilarCustomers(name, phone, existingCustomers, excludeId = existing?.id.orEmpty())
+            .filterNot { it.id == exactDuplicate?.id }
+    }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -1039,11 +1057,131 @@ fun CustomerEditorSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text(if (type == CustomerType.SUPPLIER) "اسم المورد / المزرعة" else "الاسم") },
+                isError = exactDuplicate != null,
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("customer_name_input")
             )
+
+            exactDuplicate?.let { dup ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("duplicate_customer_error_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "هذا الاسم مسجل بالفعل: «${dup.name}» — تم منع التكرار.",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        if (onSelectExisting != null) {
+                            OutlinedButton(
+                                onClick = { onSelectExisting(dup) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("use_existing_customer_button")
+                            ) {
+                                Text("استخدام الحساب الموجود (${formatBalanceStatus(dup.debtBalance, currency)})")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (similarMatches.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AmberContainer,
+                    border = BorderStroke(1.dp, AmberWholesale.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("similar_customers_warning_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = AmberWholesale,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "أسماء مشابهة مسجلة مسبقاً — تأكد قبل الإضافة:",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = OnAmberContainer
+                            )
+                        }
+                        similarMatches.forEach { sim ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = onSelectExisting != null) {
+                                        onSelectExisting?.invoke(sim)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sim.name,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                            color = OnAmberContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                if (sim.phone.isNotBlank()) append("${sim.phone} • ")
+                                                append(formatBalanceStatus(sim.debtBalance, currency))
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OnAmberContainer.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                    if (onSelectExisting != null) {
+                                        Text(
+                                            text = "اختيار",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = AmberWholesale
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = phone,
                 onValueChange = { phone = it },
@@ -1131,7 +1269,7 @@ fun CustomerEditorSheet(
                         )
                     )
                 },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && exactDuplicate == null,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()

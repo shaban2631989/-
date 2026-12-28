@@ -524,6 +524,12 @@ class LocalCashierStore(private val context: Context) {
         val now = nowTs()
         val id = customer.id.ifBlank { newId() }
         val existing = _customers.value.firstOrNull { it.id == id }
+        val dup = findExactNameDuplicate(name, _customers.value, excludeId = id)
+        if (dup != null) {
+            return Result.failure(
+                IllegalArgumentException("يوجد عميل مسجل بنفس الاسم بالفعل: «${dup.name}». تم منع التكرار.")
+            )
+        }
         val clean = customer.copy(
             id = id,
             name = name,
@@ -547,10 +553,64 @@ class LocalCashierStore(private val context: Context) {
         return Result.success(id)
     }
 
+    suspend fun mergeCustomers(primaryId: String, duplicateIds: List<String>): Result<Customer> {
+        val current = _customers.value
+        val primary = current.firstOrNull { it.id == primaryId }
+            ?: return Result.failure(IllegalArgumentException("تعذر العثور على الحساب الأساسي."))
+        val dupSet = duplicateIds.filter { it.isNotBlank() && it != primaryId }.toSet()
+        val duplicates = current.filter { it.id in dupSet }
+        if (duplicates.isEmpty()) {
+            return Result.failure(IllegalArgumentException("لا توجد حسابات مكررة لدمجها."))
+        }
+        val now = nowTs()
+        val merged = buildMergedCustomer(primary, duplicates).copy(updatedAt = now)
+
+        _customers.value = current
+            .filterNot { it.id in dupSet }
+            .map { if (it.id == primaryId) merged else it }
+            .sortedByDescending { it.debtBalance }
+
+        _invoices.value = _invoices.value.map { inv ->
+            if (inv.customerId in dupSet) {
+                inv.copy(customerId = merged.id, customerName = merged.name, updatedAt = now)
+            } else {
+                inv
+            }
+        }
+        _payments.value = _payments.value.map { pay ->
+            if (pay.customerId in dupSet) {
+                pay.copy(customerId = merged.id, customerName = merged.name)
+            } else {
+                pay
+            }
+        }
+        persist()
+        return Result.success(merged)
+    }
+
     suspend fun deleteCustomer(customerId: String): Result<Unit> {
         _customers.value = _customers.value.filterNot { it.id == customerId }
         persist()
         return Result.success(Unit)
+    }
+
+    suspend fun deleteCustomers(customerIds: List<String>): Result<Int> {
+        val targetIds = customerIds.filter { it.isNotBlank() }.toSet()
+        if (targetIds.isEmpty()) return Result.success(0)
+        val before = _customers.value.size
+        _customers.value = _customers.value.filterNot { it.id in targetIds }
+        val removed = (before - _customers.value.size).coerceAtLeast(0)
+        if (removed > 0) persist()
+        return Result.success(removed)
+    }
+
+    suspend fun deleteAllCustomers(): Result<Int> {
+        val removed = _customers.value.size
+        if (removed > 0) {
+            _customers.value = emptyList()
+            persist()
+        }
+        return Result.success(removed)
     }
 
     suspend fun recordCustomerPayment(
@@ -902,14 +962,18 @@ class LocalCashierStore(private val context: Context) {
                 }
                 _products.value = list.sortedBy { it.name }
             }
+            val customerIdRemap = mutableMapOf<String, String>()
+            val customerNameById = _customers.value.associate { it.id to it.name }.toMutableMap()
             root.optJSONArray("customers")?.let { arr ->
                 val list = _customers.value.toMutableList()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    val id = o.optString("id").ifBlank { newId() }
+                    val rawId = o.optString("id")
+                    val id = rawId.ifBlank { newId() }
+                    val cleanName = o.optString("name", "عميل").ifBlank { "عميل" }.take(80)
                     val cust = Customer(
                         id = id,
-                        name = o.optString("name", "عميل").take(80),
+                        name = cleanName,
                         phone = o.optString("phone", "").take(30),
                         customerType = CustomerType.fromRaw(o.optString("customerType")).name,
                         debtBalance = roundMoney(o.optDouble("debtBalance", 0.0).coerceIn(-100_000_000.0, 100_000_000.0)),
@@ -918,8 +982,29 @@ class LocalCashierStore(private val context: Context) {
                         createdAt = now,
                         updatedAt = now
                     )
-                    val idx = list.indexOfFirst { it.id == id }
-                    if (idx >= 0) list[idx] = cust else list.add(cust)
+                    val byIdIdx = list.indexOfFirst { it.id == id }
+                    if (byIdIdx >= 0) {
+                        list[byIdIdx] = cust
+                        customerNameById[cust.id] = cust.name
+                    } else {
+                        val normKey = normalizeArabicCustomerName(cleanName)
+                        val byNameIdx = if (normKey.isNotEmpty()) {
+                            list.indexOfFirst { normalizeArabicCustomerName(it.name) == normKey }
+                        } else -1
+                        if (byNameIdx >= 0) {
+                            val existingMatch = list[byNameIdx]
+                            val merged = buildMergedCustomer(
+                                existingMatch,
+                                listOf(cust.copy(id = "import-$i"))
+                            ).copy(updatedAt = now)
+                            list[byNameIdx] = merged
+                            if (rawId.isNotBlank()) customerIdRemap[rawId] = existingMatch.id
+                            customerNameById[existingMatch.id] = merged.name
+                        } else {
+                            list.add(cust)
+                            customerNameById[cust.id] = cust.name
+                        }
+                    }
                     count++
                 }
                 _customers.value = list.sortedByDescending { it.debtBalance }
@@ -957,8 +1042,11 @@ class LocalCashierStore(private val context: Context) {
                         invoiceNumber = o.optString("invoiceNumber").ifBlank { "IMP-${i + 1}" }.take(40),
                         invoiceKind = InvoiceKind.fromRaw(o.optString("invoiceKind")).name,
                         saleType = SaleType.fromRaw(o.optString("saleType")).name,
-                        customerId = o.optString("customerId").take(128),
-                        customerName = o.optString("customerName", "عميل نقدي").ifBlank { "عميل نقدي" }.take(80),
+                        customerId = o.optString("customerId").let { customerIdRemap[it] ?: it }.take(128),
+                        customerName = o.optString("customerId").let { raw ->
+                            val mapped = customerIdRemap[raw]
+                            if (mapped != null) customerNameById[mapped] else null
+                        } ?: o.optString("customerName", "عميل نقدي").ifBlank { "عميل نقدي" }.take(80),
                         paymentMethod = PaymentMethod.fromRaw(o.optString("paymentMethod")).name,
                         status = InvoiceStatus.fromRaw(o.optString("status")).name,
                         items = itemsList,
@@ -1023,8 +1111,11 @@ class LocalCashierStore(private val context: Context) {
                     val ts = if (tsMs > 0L) com.google.firebase.Timestamp(java.util.Date(tsMs)) else now
                     val pay = CustomerPayment(
                         id = id,
-                        customerId = o.optString("customerId").take(128),
-                        customerName = o.optString("customerName", "عميل").ifBlank { "عميل" }.take(80),
+                        customerId = o.optString("customerId").let { customerIdRemap[it] ?: it }.take(128),
+                        customerName = o.optString("customerId").let { raw ->
+                            val mapped = customerIdRemap[raw]
+                            if (mapped != null) customerNameById[mapped] else null
+                        } ?: o.optString("customerName", "عميل").ifBlank { "عميل" }.take(80),
                         amount = amount,
                         paymentMethod = if (o.optString("paymentMethod") == PaymentMethod.TRANSFER.name) PaymentMethod.TRANSFER.name else PaymentMethod.CASH.name,
                         paymentKind = PaymentKind.fromRaw(o.optString("paymentKind")).name,

@@ -757,6 +757,20 @@ class CashierRepository(
             val isNew = customer.id.isBlank()
             val ref = if (isNew) col.document() else col.document(customer.id)
             path = ref.path
+
+            val existingList = withTimeoutOrNull(1800L) {
+                col.get().await().documents.mapNotNull { it.toObject(Customer::class.java) }
+            } ?: withTimeoutOrNull(600L) {
+                col.get(Source.CACHE).await().documents.mapNotNull { it.toObject(Customer::class.java) }
+            } ?: emptyList()
+
+            val dup = findExactNameDuplicate(name, existingList, excludeId = if (isNew) "" else ref.id)
+            if (dup != null) {
+                return Result.failure(
+                    IllegalArgumentException("يوجد عميل مسجل بنفس الاسم بالفعل: «${dup.name}». تم منع التكرار.")
+                )
+            }
+
             val type = CustomerType.fromRaw(customer.customerType).name
             val phone = customer.phone.trim().take(30)
             val notes = customer.notes.trim().take(300)
@@ -794,6 +808,67 @@ class CashierRepository(
         }
     }
 
+    suspend fun mergeCustomers(
+        primary: Customer,
+        duplicates: List<Customer>,
+        workspaceOwnerUid: String = ""
+    ): Result<Customer> {
+        var path = "users/unknown/customers/${primary.id}"
+        return try {
+            requireUserId()
+            val uid = resolveWorkspaceUid(workspaceOwnerUid)
+            require(primary.id.isNotBlank()) { "تعذر العثور على الحساب الأساسي." }
+            val others = duplicates.filter { it.id.isNotBlank() && it.id != primary.id }
+            require(others.isNotEmpty()) { "لا توجد حسابات مكررة لدمجها." }
+
+            val col = userDoc(uid).collection("customers")
+            val primaryRef = col.document(primary.id)
+            path = primaryRef.path
+            val merged = buildMergedCustomer(primary, others)
+
+            // Firestore rules enforce separate affectedKeys sets for profile fields vs balance fields.
+            if (
+                merged.name != primary.name ||
+                merged.phone != primary.phone ||
+                merged.customerType != primary.customerType ||
+                merged.notes != primary.notes
+            ) {
+                primaryRef.update(
+                    mapOf(
+                        "name" to merged.name,
+                        "phone" to merged.phone,
+                        "customerType" to merged.customerType,
+                        "notes" to merged.notes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitQueuedOrOnline()
+            }
+
+            if (
+                merged.debtBalance != primary.debtBalance ||
+                merged.totalPurchases != primary.totalPurchases
+            ) {
+                primaryRef.update(
+                    mapOf(
+                        "debtBalance" to merged.debtBalance,
+                        "totalPurchases" to merged.totalPurchases,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitQueuedOrOnline()
+            }
+
+            others.forEach { dup ->
+                col.document(dup.id).delete().awaitQueuedOrOnline()
+            }
+            Result.success(merged)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteCustomer(
         customerId: String,
         workspaceOwnerUid: String = ""
@@ -807,6 +882,61 @@ class CashierRepository(
             path = ref.path
             ref.delete().awaitQueuedOrOnline()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCustomers(
+        customerIds: List<String>,
+        workspaceOwnerUid: String = ""
+    ): Result<Int> {
+        var path = "users/unknown/customers"
+        return try {
+            requireUserId()
+            val uid = resolveWorkspaceUid(workspaceOwnerUid)
+            val cleanIds = customerIds.filter { it.isNotBlank() }.distinct()
+            if (cleanIds.isEmpty()) return Result.success(0)
+            val col = userDoc(uid).collection("customers")
+            path = col.path
+            cleanIds.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id -> batch.delete(col.document(id)) }
+                batch.commit().awaitQueuedOrOnline(4000L)
+            }
+            Result.success(cleanIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAllCustomers(
+        workspaceOwnerUid: String = ""
+    ): Result<Int> {
+        var path = "users/unknown/customers"
+        return try {
+            requireUserId()
+            val uid = resolveWorkspaceUid(workspaceOwnerUid)
+            val col = userDoc(uid).collection("customers")
+            path = col.path
+            val ids = withTimeoutOrNull(2500L) {
+                col.get().await().documents.map { it.id }
+            } ?: withTimeoutOrNull(600L) {
+                col.get(Source.CACHE).await().documents.map { it.id }
+            } ?: emptyList()
+            if (ids.isEmpty()) return Result.success(0)
+            ids.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id -> batch.delete(col.document(id)) }
+                batch.commit().awaitQueuedOrOnline(4000L)
+            }
+            Result.success(ids.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1323,20 +1453,59 @@ class CashierRepository(
                 )
             }
 
+            val existingCustomers = withTimeoutOrNull(2500L) {
+                userDoc(uid).collection("customers").get().await().documents
+                    .mapNotNull { it.toObject(Customer::class.java) }
+            } ?: emptyList()
+            val existingById = existingCustomers.associateBy { it.id }.toMutableMap()
+            val existingByNormName = existingCustomers
+                .filter { normalizeArabicCustomerName(it.name).isNotEmpty() }
+                .associateBy { normalizeArabicCustomerName(it.name) }
+                .toMutableMap()
+            val customerIdRemap = mutableMapOf<String, String>()
+
             val customersArr = root.optJSONArray("customers") ?: JSONArray()
             for (i in 0 until customersArr.length().coerceAtMost(500)) {
                 val obj = customersArr.getJSONObject(i)
-                val id = obj.optString("id").takeIf { it.matches(idRegex) }
-                val ref = if (id != null) userDoc(uid).collection("customers").document(id)
-                else userDoc(uid).collection("customers").document()
+                val rawId = obj.optString("id").takeIf { it.matches(idRegex) }
+                val cleanName = obj.optString("name", "عميل").ifBlank { "عميل" }.take(80)
+                val normKey = normalizeArabicCustomerName(cleanName)
+                val candidate = Customer(
+                    id = rawId.orEmpty(),
+                    name = cleanName,
+                    phone = obj.optString("phone", "").take(30),
+                    customerType = CustomerType.fromRaw(obj.optString("customerType")).name,
+                    debtBalance = roundMoney(obj.optDouble("debtBalance", 0.0).coerceIn(-100_000_000.0, 100_000_000.0)),
+                    totalPurchases = roundMoney(obj.optDouble("totalPurchases", 0.0).coerceIn(0.0, 100_000_000.0)),
+                    notes = obj.optString("notes", "").take(300)
+                )
+
+                val matchedExisting = (rawId?.let { existingById[it] })
+                    ?: normKey.takeIf { it.isNotEmpty() }?.let { existingByNormName[it] }
+
+                val ref = when {
+                    matchedExisting != null && (rawId == null || matchedExisting.id != rawId) -> {
+                        if (rawId != null) customerIdRemap[rawId] = matchedExisting.id
+                        userDoc(uid).collection("customers").document(matchedExisting.id)
+                    }
+                    rawId != null -> userDoc(uid).collection("customers").document(rawId)
+                    else -> userDoc(uid).collection("customers").document()
+                }
+                val finalCustomer = if (matchedExisting != null && matchedExisting.id != rawId) {
+                    buildMergedCustomer(matchedExisting, listOf(candidate.copy(id = "import-$i")))
+                } else {
+                    candidate.copy(id = ref.id)
+                }
+                existingById[ref.id] = finalCustomer
+                if (normKey.isNotEmpty()) existingByNormName[normKey] = finalCustomer
                 pendingOps.add(
                     ref to mapOf(
-                        "name" to obj.optString("name", "عميل").ifBlank { "عميل" }.take(80),
-                        "phone" to obj.optString("phone", "").take(30),
-                        "customerType" to CustomerType.fromRaw(obj.optString("customerType")).name,
-                        "debtBalance" to roundMoney(obj.optDouble("debtBalance", 0.0).coerceIn(-100_000_000.0, 100_000_000.0)),
-                        "totalPurchases" to roundMoney(obj.optDouble("totalPurchases", 0.0).coerceIn(0.0, 100_000_000.0)),
-                        "notes" to obj.optString("notes", "").take(300),
+                        "name" to finalCustomer.name,
+                        "phone" to finalCustomer.phone,
+                        "customerType" to finalCustomer.customerType,
+                        "debtBalance" to finalCustomer.debtBalance,
+                        "totalPurchases" to finalCustomer.totalPurchases,
+                        "notes" to finalCustomer.notes,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1382,8 +1551,10 @@ class CashierRepository(
                         "invoiceNumber" to obj.optString("invoiceNumber").ifBlank { "IMP-${i + 1}" }.take(40),
                         "invoiceKind" to InvoiceKind.fromRaw(obj.optString("invoiceKind")).name,
                         "saleType" to SaleType.fromRaw(obj.optString("saleType")).name,
-                        "customerId" to obj.optString("customerId").take(128),
-                        "customerName" to obj.optString("customerName", "عميل نقدي").ifBlank { "عميل نقدي" }.take(80),
+                        "customerId" to obj.optString("customerId").let { customerIdRemap[it] ?: it }.take(128),
+                        "customerName" to (obj.optString("customerId").let { raw ->
+                            customerIdRemap[raw]?.let { mappedId -> existingById[mappedId]?.name }
+                        } ?: obj.optString("customerName", "عميل نقدي").ifBlank { "عميل نقدي" }.take(80)),
                         "paymentMethod" to PaymentMethod.fromRaw(obj.optString("paymentMethod")).name,
                         "status" to InvoiceStatus.COMPLETED.name,
                         "items" to itemMaps,
@@ -1449,8 +1620,9 @@ class CashierRepository(
                 else userDoc(uid).collection("payments").document()
                 pendingOps.add(
                     ref to mapOf(
-                        "customerId" to custId,
-                        "customerName" to obj.optString("customerName", "عميل").ifBlank { "عميل" }.take(80),
+                        "customerId" to (customerIdRemap[custId] ?: custId),
+                        "customerName" to (customerIdRemap[custId]?.let { mappedId -> existingById[mappedId]?.name }
+                            ?: obj.optString("customerName", "عميل").ifBlank { "عميل" }.take(80)),
                         "amount" to amount,
                         "paymentMethod" to if (obj.optString("paymentMethod") == PaymentMethod.TRANSFER.name) PaymentMethod.TRANSFER.name else PaymentMethod.CASH.name,
                         "paymentKind" to PaymentKind.fromRaw(obj.optString("paymentKind")).name,

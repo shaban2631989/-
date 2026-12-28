@@ -486,6 +486,7 @@ private fun AuthenticatedCashierApp(
                                         onExportCsvToUri = viewModel::exportDatabaseCsvToUri,
                                         onExportSqlToUri = viewModel::exportDatabaseSqlToUri,
                                         onShareDatabaseFormat = viewModel::shareDatabaseExport,
+                                        onUploadToGoogleDrive = viewModel::uploadBackupToGoogleDrive,
                                         onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
                                         onRestoreFromUri = viewModel::restoreFromUri,
                                         onRunFullBackupNow = viewModel::runFullBackupNow,
@@ -591,7 +592,9 @@ private fun AuthenticatedCashierApp(
                                 onRecordPartyPayment = viewModel::recordPartyPayment,
                                 onPrintStatementPdf = { cust -> viewModel.printCustomerStatementPdf(context, cust) },
                                 onShareStatementWhatsapp = viewModel::shareCustomerStatementOnWhatsapp,
-                                onSendStatementTelegram = viewModel::sendCustomerStatementToTelegram
+                                onSendStatementTelegram = viewModel::sendCustomerStatementToTelegram,
+                                onMergeCustomerGroup = viewModel::mergeCustomerGroup,
+                                onMergeAllDuplicates = viewModel::mergeAllDuplicateCustomers
                             )
 
                             CashierTab.REPORTS -> ReportsScreen(
@@ -640,6 +643,9 @@ private fun AuthenticatedCashierApp(
                                 onPrintFullBackupPdf = { viewModel.printFullBackupPdf(context) },
                                 onResetReportPeriod = viewModel::resetReportPeriodToNow,
                                 onClearLocalInvoices = viewModel::clearLocalInvoicesOnly,
+                                customers = customers,
+                                onDeleteSelectedCustomers = viewModel::deleteSelectedCustomers,
+                                onDeleteAllCustomers = viewModel::deleteAllCustomers,
                                 onRequestSignIn = onRequestSignIn,
                                 onSignOut = {
                                     signOut(credentialManager = credentialManager, scope = scope)

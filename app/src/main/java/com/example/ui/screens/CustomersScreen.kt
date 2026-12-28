@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.MergeType
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -120,6 +121,8 @@ fun CustomersScreen(
     onPrintStatementPdf: (Customer) -> Unit,
     onShareStatementWhatsapp: (Customer) -> Unit,
     onSendStatementTelegram: (Customer) -> Unit,
+    onMergeCustomerGroup: (Customer, List<Customer>, () -> Unit) -> Unit = { _, _, done -> done() },
+    onMergeAllDuplicates: (() -> Unit) -> Unit = { done -> done() },
     modifier: Modifier = Modifier
 ) {
     var filter by remember { mutableStateOf(CustomerFilter.ALL) }
@@ -128,8 +131,12 @@ fun CustomersScreen(
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
     var payingCustomer by remember { mutableStateOf<Customer?>(null) }
     var viewingCustomer by remember { mutableStateOf<Customer?>(null) }
+    var showMergeSheet by remember { mutableStateOf(false) }
 
     val customers = (customersState as? UiState.Success)?.data ?: emptyList()
+    val duplicateGroups = remember(customers) {
+        com.example.data.findDuplicateCustomerGroups(customers)
+    }
     val overdueMap = remember(customers, invoices, payments, overdueGraceDays) {
         computeOverdueReminders(customers, invoices, payments, overdueGraceDays)
             .associateBy { it.customer.id }
@@ -214,6 +221,57 @@ fun CustomersScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+
+        if (duplicateGroups.isNotEmpty()) {
+            val totalDupAccounts = duplicateGroups.sumOf { it.members.size }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = com.example.ui.theme.AmberContainer,
+                border = BorderStroke(1.dp, com.example.ui.theme.AmberWholesale.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("duplicate_customers_alert_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MergeType,
+                        contentDescription = null,
+                        tint = com.example.ui.theme.AmberWholesale,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "تم رصد ${duplicateGroups.size} مجموعة أسماء متشابهة ($totalDupAccounts حسابات)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = com.example.ui.theme.OnAmberContainer
+                        )
+                        Text(
+                            text = "ادمج الحسابات لتوحيد الأرصدة ومنع التكرار",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = com.example.ui.theme.OnAmberContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    Button(
+                        onClick = { showMergeSheet = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.AmberWholesale),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_merge_duplicates_button")
+                    ) {
+                        Text("دمج المتشابه", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
 
         Row(
             modifier = Modifier
@@ -471,6 +529,12 @@ fun CustomersScreen(
             existing = editingCustomer,
             currency = store.currency,
             initialType = editingCustomer?.typeEnum() ?: addInitialType,
+            existingCustomers = customers,
+            onSelectExisting = { existingMatch ->
+                showAddSheet = false
+                editingCustomer = null
+                viewingCustomer = existingMatch
+            },
             onSave = { c ->
                 onSaveCustomer(c) {
                     showAddSheet = false
@@ -482,6 +546,22 @@ fun CustomersScreen(
                 showAddSheet = false
                 editingCustomer = null
             }
+        )
+    }
+
+    if (showMergeSheet) {
+        com.example.ui.components.DuplicateCustomersMergeSheet(
+            groups = duplicateGroups,
+            currency = store.currency,
+            onMergeGroup = { primary, duplicates ->
+                onMergeCustomerGroup(primary, duplicates) {
+                    if (duplicateGroups.size <= 1) showMergeSheet = false
+                }
+            },
+            onMergeAll = {
+                onMergeAllDuplicates { showMergeSheet = false }
+            },
+            onDismiss = { showMergeSheet = false }
         )
     }
 

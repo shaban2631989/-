@@ -837,6 +837,11 @@ fun PosScreen(
                 saleType == SaleType.WHOLESALE -> CustomerType.WHOLESALE
                 else -> CustomerType.RETAIL
             },
+            existingCustomers = customers,
+            onSelectExisting = { existingMatch ->
+                selectedCustomerId = existingMatch.id
+                showAddCustomerSheet = false
+            },
             onSave = { newCust ->
                 onSaveCustomerAndSelect(newCust) { newId ->
                     if (newId.isNotBlank()) selectedCustomerId = newId

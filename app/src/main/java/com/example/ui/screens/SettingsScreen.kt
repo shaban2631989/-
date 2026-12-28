@@ -86,6 +86,7 @@ import android.net.Uri
 import com.example.data.AppAccentPreset
 import com.example.data.AppThemeMode
 import com.example.data.BackupPreferences
+import com.example.data.Customer
 import com.example.data.PoultryProduct
 import com.example.data.SaleType
 import com.example.data.StoreSettings
@@ -93,6 +94,7 @@ import com.example.data.SyncStatusUi
 import com.example.data.formatDateTime
 import com.example.data.formatFileStamp
 import com.example.ui.components.BulkPriceEditorSheet
+import com.example.ui.components.DeleteCustomersSheet
 import com.example.ui.theme.AmberWholesale
 import com.example.ui.theme.DriveAmber
 import com.example.ui.theme.TelegramBlue
@@ -123,6 +125,9 @@ fun SettingsScreen(
     onPrintFullBackupPdf: () -> Unit,
     onResetReportPeriod: () -> Unit,
     onClearLocalInvoices: () -> Unit,
+    customers: List<Customer> = emptyList(),
+    onDeleteSelectedCustomers: (List<String>, () -> Unit) -> Unit = { _, done -> done() },
+    onDeleteAllCustomers: (() -> Unit) -> Unit = { done -> done() },
     onRequestSignIn: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -155,6 +160,8 @@ fun SettingsScreen(
     var showResetPeriodDialog by remember { mutableStateOf(false) }
     var showClearInvoicesDialog by remember { mutableStateOf(false) }
     var showStarterProductsDialog by remember { mutableStateOf(false) }
+    var showDeleteCustomersSheet by remember { mutableStateOf(false) }
+    var showDeleteAllCustomersDialog by remember { mutableStateOf(false) }
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -846,6 +853,24 @@ fun SettingsScreen(
                     onClick = { showResetPeriodDialog = true },
                     testTag = "settings_reset_period_row"
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsActionRow(
+                    title = "تحديد عملاء للمسح",
+                    subtitle = if (customers.isEmpty()) "لا يوجد عملاء مسجلون حالياً" else "اختر عملاء محددين من أصل ${customers.size} لمسحهم",
+                    icon = Icons.Rounded.Groups,
+                    iconTint = MaterialTheme.colorScheme.error,
+                    onClick = { showDeleteCustomersSheet = true },
+                    testTag = "settings_select_delete_customers_row"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsActionRow(
+                    title = "مسح جميع العملاء",
+                    subtitle = if (customers.isEmpty()) "قائمة العملاء فارغة بالفعل" else "يمسح جميع العملاء والموردين (${customers.size}) نهائياً بعد التأكيد",
+                    icon = Icons.Rounded.DeleteSweep,
+                    iconTint = MaterialTheme.colorScheme.error,
+                    onClick = { showDeleteAllCustomersDialog = true },
+                    testTag = "settings_delete_all_customers_row"
+                )
                 if (isLocalMode) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsActionRow(
@@ -928,6 +953,52 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearInvoicesDialog = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showDeleteCustomersSheet) {
+        DeleteCustomersSheet(
+            customers = customers,
+            currency = store.currency,
+            isBusy = isBusy,
+            onDeleteSelected = onDeleteSelectedCustomers,
+            onDeleteAll = onDeleteAllCustomers,
+            onDismiss = { showDeleteCustomersSheet = false }
+        )
+    }
+
+    if (showDeleteAllCustomersDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllCustomersDialog = false },
+            title = { Text("مسح جميع العملاء") },
+            text = {
+                Text(
+                    if (customers.isEmpty()) {
+                        "لا يوجد عملاء مسجلون حالياً لمسحهم."
+                    } else {
+                        "سيتم مسح جميع العملاء والموردين المسجلين (${customers.size}) نهائياً مع بقاء الفواتير السابقة في الأرشيف. يُنصح بأخذ نسخة احتياطية أولاً. هل أنت متأكد؟"
+                    }
+                )
+            },
+            confirmButton = {
+                if (customers.isNotEmpty()) {
+                    Button(
+                        onClick = {
+                            showDeleteAllCustomersDialog = false
+                            onDeleteAllCustomers {}
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("settings_confirm_delete_all_customers_button")
+                    ) { Text("مسح الجميع الآن", color = Color.White) }
+                } else {
+                    Button(onClick = { showDeleteAllCustomersDialog = false }) { Text("حسناً") }
+                }
+            },
+            dismissButton = {
+                if (customers.isNotEmpty()) {
+                    TextButton(onClick = { showDeleteAllCustomersDialog = false }) { Text("إلغاء") }
+                }
             }
         )
     }

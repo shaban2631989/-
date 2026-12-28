@@ -114,6 +114,7 @@ fun BackupScreen(
     onExportCsvToUri: (Uri) -> Unit = {},
     onExportSqlToUri: (Uri) -> Unit = {},
     onShareDatabaseFormat: (DatabaseExportFormat) -> Unit = {},
+    onUploadToGoogleDrive: (DatabaseExportFormat) -> Unit = {},
     onPrintFullBackupPdf: () -> Unit,
     onRestoreFromUri: (Uri) -> Unit,
     onRunFullBackupNow: () -> Unit,
@@ -405,10 +406,24 @@ fun BackupScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { onUploadToGoogleDrive(DatabaseExportFormat.ZIP) },
+                    enabled = !isBackingUp,
+                    colors = ButtonDefaults.buttonColors(containerColor = DriveAmber),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("upload_drive_direct_button")
+                ) {
+                    Icon(Icons.Rounded.AddToDrive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("رفع مباشر إلى قوقل درايف (ZIP شامل)", fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                    OutlinedButton(
                         onClick = { driveTreeLauncher.launch(null) },
-                        colors = ButtonDefaults.buttonColors(containerColor = DriveAmber),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -417,7 +432,7 @@ fun BackupScreen(
                     ) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (backupPrefs.isDriveFolderConfigured) "تغيير المجلد" else "ربط مجلد درايف")
+                        Text(if (backupPrefs.isDriveFolderConfigured) "تغيير المجلد" else "ربط مجلد")
                     }
                     OutlinedButton(
                         onClick = onPrintFullBackupPdf,
@@ -578,17 +593,19 @@ fun BackupScreen(
         // 3. WhatsApp Backup Card
         item {
             ChannelCard(
-                title = "واتساب (WhatsApp)",
-                subtitle = "إرسال إيصال كل بيعة وملف النسخة الاحتياطية على رقمك",
+                title = "واتساب (مزامنة تلقائية)",
+                subtitle = "إرسال تلقائي لملخص وملف النسخة الاحتياطية بعد كل عملية (فاتورة، سند، مصروف، وارد، نافق، أسعار)",
                 icon = Icons.Rounded.Share,
                 tint = WhatsAppGreen,
                 isEnabled = backupPrefs.whatsappAutoOpenOnSale,
                 onToggle = { enabled -> onUpdateBackupPrefs { it.copy(whatsappAutoOpenOnSale = enabled) } }
             ) {
                 Text(
-                    text = "آخر مشاركة: ${formatTimeShort(backupPrefs.whatsappLastBackupAt)}",
+                    text = (if (backupPrefs.whatsappAutoOpenOnSale) "مفعّل • سيتم فتح/إرسال واتساب تلقائياً بعد كل عملية"
+                    else "متوقف • فعّل المفتاح بالأعلى للمزامنة بعد كل عملية") +
+                        " • آخر مشاركة: ${formatTimeShort(backupPrefs.whatsappLastBackupAt)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (backupPrefs.whatsappAutoOpenOnSale) WhatsAppGreen else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(

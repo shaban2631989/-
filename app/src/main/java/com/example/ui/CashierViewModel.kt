@@ -574,6 +574,95 @@ class CashierViewModel(
         }
     }
 
+    fun deleteSelectedCustomers(customerIds: List<String>, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val cleanIds = customerIds.filter { it.isNotBlank() }.distinct()
+            if (cleanIds.isEmpty()) {
+                emitMsg("لم يتم تحديد أي عميل للمسح.")
+                return@launch
+            }
+            _isBusy.value = true
+            val res = repository?.deleteCustomers(cleanIds, effectiveWorkspaceUid)
+                ?: checkNotNull(localStore).deleteCustomers(cleanIds)
+            _isBusy.value = false
+            res.onSuccess { count ->
+                onDone()
+                emitMsg("تم مسح $count عميل بنجاح.")
+                triggerAutoBackup("مسح عملاء محددين ($count)")
+            }.onFailure { emitMsg(friendlyError(it), true) }
+        }
+    }
+
+    fun deleteAllCustomers(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository?.deleteAllCustomers(effectiveWorkspaceUid)
+                ?: checkNotNull(localStore).deleteAllCustomers()
+            _isBusy.value = false
+            res.onSuccess { count ->
+                onDone()
+                if (count > 0) {
+                    emitMsg("تم مسح جميع العملاء ($count) بنجاح.")
+                    triggerAutoBackup("مسح جميع العملاء ($count)")
+                } else {
+                    emitMsg("لا يوجد عملاء لمسحهم.")
+                }
+            }.onFailure { emitMsg(friendlyError(it), true) }
+        }
+    }
+
+    fun mergeCustomerGroup(
+        primary: Customer,
+        duplicates: List<Customer>,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository?.mergeCustomers(primary, duplicates, effectiveWorkspaceUid)
+                ?: checkNotNull(localStore).mergeCustomers(primary.id, duplicates.map { it.id })
+            _isBusy.value = false
+            res.onSuccess { merged ->
+                onDone()
+                emitMsg("تم دمج ${duplicates.size + 1} حسابات في «${merged.name}» بنجاح.")
+                triggerAutoBackup("دمج عملاء متشابهين: ${merged.name}")
+            }.onFailure { emitMsg(friendlyError(it), true) }
+        }
+    }
+
+    fun mergeAllDuplicateCustomers(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val currentList = (customersState.value as? UiState.Success)?.data ?: emptyList()
+            val groups = com.example.data.findDuplicateCustomerGroups(currentList)
+            if (groups.isEmpty()) {
+                emitMsg("لا توجد أسماء مكررة أو متشابهة لدمجها.")
+                return@launch
+            }
+            _isBusy.value = true
+            var mergedGroups = 0
+            var mergedAccounts = 0
+            var lastError: Throwable? = null
+            for (group in groups) {
+                val primary = group.members.firstOrNull { it.id == group.suggestedPrimaryId }
+                    ?: group.members.first()
+                val duplicates = group.members.filter { it.id != primary.id }
+                val res = repository?.mergeCustomers(primary, duplicates, effectiveWorkspaceUid)
+                    ?: checkNotNull(localStore).mergeCustomers(primary.id, duplicates.map { it.id })
+                res.onSuccess {
+                    mergedGroups++
+                    mergedAccounts += duplicates.size + 1
+                }.onFailure { lastError = it }
+            }
+            _isBusy.value = false
+            if (mergedGroups > 0) {
+                onDone()
+                emitMsg("تم دمج $mergedAccounts حساباً داخل $mergedGroups مجموعة متشابهة بنجاح.")
+                triggerAutoBackup("دمج تلقائي للعملاء المتشابهين ($mergedGroups مجموعة)")
+            } else if (lastError != null) {
+                emitMsg(friendlyError(lastError!!), true)
+            }
+        }
+    }
+
     fun recordCustomerPayment(
         customer: Customer,
         amount: Double,
@@ -1268,6 +1357,58 @@ class CashierViewModel(
         }
     }
 
+    fun uploadBackupToGoogleDrive(format: DatabaseExportFormat = DatabaseExportFormat.ZIP) {
+        viewModelScope.launch {
+            _isBackingUp.value = true
+            val stamp = formatFileStamp()
+            val dbMgr = databaseFormatManager
+            val fileRes = runCatching {
+                when {
+                    format == DatabaseExportFormat.ZIP && dbMgr != null -> dbMgr.generateFullZipArchive(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments(),
+                        "رفع مباشر إلى قوقل درايف"
+                    )
+                    format == DatabaseExportFormat.DB && dbMgr != null -> dbMgr.generateSqliteDbFile(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments()
+                    )
+                    format == DatabaseExportFormat.EXCEL -> excelExportManager.generateFullBackupExcel(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments(),
+                        "رفع مباشر إلى قوقل درايف"
+                    )
+                    format == DatabaseExportFormat.PDF -> pdfExportManager.generateFullBackupPdf(
+                        currentStore(), currentProducts(), currentCustomers(),
+                        currentInvoices(), currentExpenses(), currentPayments(),
+                        "رفع مباشر إلى قوقل درايف"
+                    )
+                    else -> backupManager.writeLocalBackupFile(
+                        "cashier_backup_$stamp.json",
+                        buildCurrentJson("رفع مباشر إلى قوقل درايف")
+                    )
+                }
+            }
+            _isBackingUp.value = false
+            fileRes.onSuccess { file ->
+                val ok = backupManager.launchGoogleDriveShare(file, "رفع نسخة ${format.labelAr} إلى قوقل درايف")
+                if (ok) {
+                    backupSettingsStore.markLastBackup(BackupChannel.GDRIVE, System.currentTimeMillis())
+                    logBackup(
+                        BackupChannel.GDRIVE,
+                        BackupStatus.TRIGGERED,
+                        "رفع مباشر ${format.labelAr}",
+                        "تم فتح قوقل درايف لحفظ ${file.name}"
+                    )
+                } else {
+                    emitMsg("تعذر فتح تطبيق قوقل درايف. تأكد من تثبيته أو استخدم «تصدير».", true)
+                }
+            }.onFailure { err ->
+                emitMsg("فشل تجهيز النسخة لقوقل درايف: ${err.message}", true)
+            }
+        }
+    }
+
     fun restoreFromUri(uri: Uri) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1676,6 +1817,7 @@ class CashierViewModel(
             val generateFiles = prefs.localIncludePdfExcel ||
                 prefs.driveAutoEnabled ||
                 (prefs.telegramAutoEnabled && prefs.telegramSendDocument) ||
+                (prefs.whatsappAutoOpenOnSale && !prefs.isWhatsappCloudConfigured) ||
                 forceAll
 
             val pdfBackupFile = if (generateFiles) {
@@ -1768,6 +1910,7 @@ class CashierViewModel(
             }
 
             // 5. Network-dependent channels (Telegram & WhatsApp Cloud) only when online
+            var whatsappSentViaCloud = false
             if (isOnline) {
                 if ((prefs.telegramAutoEnabled || forceAll) && prefs.isTelegramConfigured) {
                     if (prefs.telegramSendDocument && (pdfBackupFile != null || excelBackupFile != null)) {
@@ -1834,6 +1977,7 @@ class CashierViewModel(
                         message = summaryText
                     )
                     waRes.onSuccess {
+                        whatsappSentViaCloud = true
                         backupSettingsStore.markLastBackup(BackupChannel.WHATSAPP, System.currentTimeMillis())
                         logBackup(
                             BackupChannel.WHATSAPP,
@@ -1850,6 +1994,32 @@ class CashierViewModel(
                             err.message.orEmpty()
                         )
                     }
+                }
+            }
+
+            // 6. Auto-open WhatsApp after every operation when enabled (non-invoice ops; invoices already auto-prompt receipt sheet)
+            if (prefs.whatsappAutoOpenOnSale && !whatsappSentViaCloud && extraInvoice == null && !forceAll) {
+                val attachment = pdfBackupFile ?: excelBackupFile ?: jsonFile
+                val opened = backupManager.launchWhatsappShare(
+                    phone = prefs.whatsappBackupPhone,
+                    message = summaryText,
+                    attachmentFile = attachment
+                )
+                if (opened) {
+                    backupSettingsStore.markLastBackup(BackupChannel.WHATSAPP, System.currentTimeMillis())
+                    logBackup(
+                        BackupChannel.WHATSAPP,
+                        BackupStatus.TRIGGERED,
+                        triggerEvent,
+                        "تم فتح واتساب تلقائياً لمزامنة العملية${if (attachment != null) " (${attachment.name})" else ""}"
+                    )
+                } else {
+                    logBackup(
+                        BackupChannel.WHATSAPP,
+                        BackupStatus.FAILED,
+                        triggerEvent,
+                        "تعذر فتح تطبيق واتساب تلقائياً"
+                    )
                 }
             }
 

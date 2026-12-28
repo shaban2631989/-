@@ -642,6 +642,37 @@ class BackupManager(private val context: Context) {
         }
     }
 
+    fun launchGoogleDriveShare(file: File, title: String = "حفظ النسخة في قوقل درايف"): Boolean {
+        if (!file.exists()) return false
+        return try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val mime = mimeTypeForFile(file)
+            val driveIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val pm = context.packageManager
+                if (pm.getLaunchIntentForPackage("com.google.android.apps.docs") != null) {
+                    setPackage("com.google.android.apps.docs")
+                }
+            }
+            if (driveIntent.`package` != null) {
+                context.startActivity(driveIntent)
+                true
+            } else {
+                launchGenericFileShare(file, mime, title)
+            }
+        } catch (_: Exception) {
+            launchGenericFileShare(file, mimeTypeForFile(file), title)
+        }
+    }
+
     fun resolveFolderDisplayName(uri: Uri): String {
         val raw = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
         return raw.substringAfterLast(':').substringAfterLast('/').ifBlank { "مجلد النسخ الاحتياطي" }
