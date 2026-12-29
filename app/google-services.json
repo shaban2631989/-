@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "1095757647192-7sh60mp76dauq2h7hm4ijf2li6i80svk.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.cashierpos.jdoado",
+            "certificate_hash": "99b2ece32d1ac3126e4d9a61bfd43447246d75e2"
+          }
+        },
+        {
           "client_id": "1095757647192-ddtsd80e4273sjehe5u3eca8eknuj7um.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
