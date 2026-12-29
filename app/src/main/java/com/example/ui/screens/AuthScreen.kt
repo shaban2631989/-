@@ -259,7 +259,10 @@ fun AuthScreen(
                             errorMessage = msg
                         },
                         scope = scope,
-                        onAuthCancelled = { isLoading = false }
+                        onAuthCancelled = {
+                            isLoading = false
+                            errorMessage = "لم تُكمل نافذة Google تسجيل الدخول أو أُغلقت قبل إرجاع الحساب. أعد المحاولة، وإذا تكرر ذلك أرسل صورة رسالة الخطأ."
+                        }
                     )
                 },
                 enabled = !isLoading,
