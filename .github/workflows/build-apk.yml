@@ -26,31 +26,48 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Restore cached debug keystore
+        id: keystore-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-v1
+
       - name: Prepare debug keystore, Firebase config, and Android SDK licenses
+        id: prepare-signing
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore
-              echo "✅ debug.keystore restored from debug.keystore.base64." >> "$GITHUB_STEP_SUMMARY"
-            elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > debug.keystore 2>/dev/null || rm -f debug.keystore
-              if [ -f debug.keystore ] && keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-                echo "✅ debug.keystore restored from DEBUG_KEYSTORE_BASE64 secret." >> "$GITHUB_STEP_SUMMARY"
-              else
-                echo "::warning::DEBUG_KEYSTORE_BASE64 secret could not be decoded as a valid keystore."
-                echo "⚠️ **Invalid \`DEBUG_KEYSTORE_BASE64\`:** Falling back to a generated keystore (Google Sign-In SHA-1 will NOT match)." >> "$GITHUB_STEP_SUMMARY"
-                rm -f debug.keystore
-              fi
+          KEYSTORE_GENERATED=false
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "✅ debug.keystore restored from debug.keystore.base64." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > debug.keystore 2>/dev/null || rm -f debug.keystore
+            if [ -f debug.keystore ] && keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              echo "✅ debug.keystore restored from DEBUG_KEYSTORE_BASE64 secret." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::DEBUG_KEYSTORE_BASE64 secret could not be decoded as a valid keystore."
+              echo "⚠️ **Invalid \`DEBUG_KEYSTORE_BASE64\`:** Falling back to cached/generated keystore." >> "$GITHUB_STEP_SUMMARY"
+              rm -f debug.keystore
             fi
           fi
           if [ ! -f debug.keystore ]; then
             keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            echo "::warning::debug.keystore.base64 and secret DEBUG_KEYSTORE_BASE64 are missing. Google Sign-In will fail with SHA-1 mismatch."
-            echo "⚠️ **Google Sign-In SHA-1 mismatch risk:** Upload \`debug.keystore.base64\` to repo root or add secret \`DEBUG_KEYSTORE_BASE64\` in **Settings → Secrets and variables → Actions**." >> "$GITHUB_STEP_SUMMARY"
+            KEYSTORE_GENERATED=true
+            echo "ℹ️ Generated a new debug.keystore (will be cached for reuse across builds)." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.keystore-cache.outputs.cache-hit }}" = "true" ] && [ -z "${DEBUG_KEYSTORE_BASE64:-}" ] && [ ! -f debug.keystore.base64 ]; then
+            echo "✅ Reused cached debug.keystore (same SHA-1 as previous builds)." >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "keystore_generated=$KEYSTORE_GENERATED" >> "$GITHUB_OUTPUT"
+
+          SHA1_COLON="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -i 'SHA1:' | head -n1 | sed 's/.*SHA1:[[:space:]]*//' | tr 'a-f' 'A-F' | xargs || true)"
+          SHA1_RAW="$(printf '%s' "$SHA1_COLON" | tr -d ':' | tr 'A-F' 'a-f')"
+          if [ -n "$SHA1_COLON" ]; then
+            echo "🔑 **APK Signing SHA-1:** \`$SHA1_COLON\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
           if [ ! -f app/google-services.json ] && [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
             TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^\xef\xbb\xbf//' | tr -d '\r')"
             case "$TRIMMED" in
@@ -61,24 +78,26 @@ jobs:
           if [ -f app/google-services.json ]; then
             if python3 -m json.tool app/google-services.json >/dev/null 2>&1; then
               echo "✅ app/google-services.json is present and valid JSON." >> "$GITHUB_STEP_SUMMARY"
-              SHA1_RAW="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -i 'SHA1:' | head -n1 | sed 's/.*SHA1:[[:space:]]*//' | tr -d ':' | tr 'A-F' 'a-f' || true)"
               if [ -n "$SHA1_RAW" ]; then
-                python3 - "$SHA1_RAW" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+                python3 - "$SHA1_RAW" "$SHA1_COLON" <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json, sys
           sha1 = sys.argv[1].strip().lower()
+          sha1_colon = sys.argv[2].strip().upper()
           with open("app/google-services.json", "r", encoding="utf-8") as f:
               data = json.load(f)
           hashes = set()
           for client in data.get("client", []):
-              for oauth in client.get("oauth_client", []):
-                  info = oauth.get("android_info") or {}
-                  h = info.get("certificate_hash")
-                  if h:
-                      hashes.add(h.strip().lower())
+              pkg = (client.get("client_info", {}).get("android_client_info") or {}).get("package_name")
+              if pkg == "com.aistudio.cashierpos.jdoado":
+                  for oauth in client.get("oauth_client", []):
+                      info = oauth.get("android_info") or {}
+                      h = info.get("certificate_hash")
+                      if h:
+                          hashes.add(h.strip().lower())
           if sha1 in hashes:
-              print("✅ Keystore SHA-1 matches app/google-services.json.")
+              print("✅ Keystore SHA-1 matches com.aistudio.cashierpos.jdoado in app/google-services.json.")
           else:
-              print(f"⚠️ **SHA-1 mismatch:** keystore SHA-1 is `{sha1}`, which is not registered in `app/google-services.json`.")
+              print(f"⚠️ **Add this SHA-1 in Firebase Console:** `{sha1_colon}` (Project `gen-lang-client-0250108818` → Project Settings → app `com.aistudio.cashierpos.jdoado` → Add fingerprint).")
           PY
               fi
             else
@@ -94,6 +113,13 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
           chmod +x ./gradlew
+
+      - name: Save generated debug keystore to cache
+        if: steps.prepare-signing.outputs.keystore_generated == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-v1
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
